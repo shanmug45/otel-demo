@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: inventory-service
+
+server:
+  port: 8081
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    export:
+      otlp:
+        url: http://otel-collector:4318/v1/metrics
+        step: 10s
+
+logging:
+  config: classpath:log4j2-spring.xml

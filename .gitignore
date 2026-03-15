@@ -1,0 +1,25 @@
+# Maven build outputs
+**/target/
+**/.mvn/wrapper/maven-wrapper.jar
+
+# IntelliJ IDEA
+**/.idea/
+**/*.iml
+**/*.iws
+**/*.ipr
+
+# VS Code
+**/.vscode/
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Docker
+**/.docker/
+
+# Logs
+*.log
+
+# Temp files
+/tmp/

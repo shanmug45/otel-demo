@@ -1,0 +1,76 @@
+receivers:
+  # Receive OTLP data (logs, metrics, traces) from Java services
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+processors:
+  # Add batch grouping for efficiency
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+
+  # Add resource attributes to every signal
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: "demo"
+        action: upsert
+
+  # Memory limiter to prevent OOM
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+exporters:
+  # Export logs to Data Prepper via gRPC
+  otlp/dataprepper_logs:
+    endpoint: data-prepper:21892
+    tls:
+      insecure: true
+
+  # Export traces to Data Prepper via gRPC
+  otlp/dataprepper_traces:
+    endpoint: data-prepper:21891
+    tls:
+      insecure: true
+
+  # Export metrics to Data Prepper via gRPC
+  otlp/dataprepper_metrics:
+    endpoint: data-prepper:21893
+    tls:
+      insecure: true
+
+  # Debug output to collector logs (useful while learning)
+  debug:
+    verbosity: basic
+
+service:
+  extensions: [health_check]
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/dataprepper_logs, debug]
+
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/dataprepper_traces, debug]
+
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [otlp/dataprepper_metrics, debug]
+
+  telemetry:
+    logs:
+      level: info

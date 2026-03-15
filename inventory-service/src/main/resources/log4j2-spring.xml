@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN" packages="io.opentelemetry.instrumentation.log4j.appender.v2_17">
+    <Appenders>
+
+        <!-- 1. Console appender: formats and prints to stdout (visible via docker compose logs) -->
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n"/>
+        </Console>
+
+        <!-- 2. OTel appender: converts each log event to an OTLP LogRecord and
+             sends it to the OTel Collector at the endpoint configured by
+             OTEL_EXPORTER_OTLP_ENDPOINT (set in docker-compose.yml). -->
+        <OpenTelemetry name="OpenTelemetryAppender"
+                       captureExperimentalAttributes="true"
+                       captureMarkerAttribute="true"
+                       captureMapMessageAttributes="true"
+                       captureContextDataAttributes="*"/>
+
+    </Appenders>
+
+    <Loggers>
+        <!-- Application package logs at DEBUG so we see all detail -->
+        <Logger name="com.oteldemo" level="DEBUG" additivity="false">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="OpenTelemetryAppender"/>
+        </Logger>
+
+        <!-- Everything else at INFO -->
+        <Root level="INFO">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="OpenTelemetryAppender"/>
+        </Root>
+    </Loggers>
+
+</Configuration>

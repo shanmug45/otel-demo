@@ -1,0 +1,49 @@
+# All three pipelines must be in one YAML document (no --- separators).
+# Data Prepper 2.x loads all top-level keys as pipeline definitions.
+
+log-pipeline:
+  source:
+    otel_logs_source:
+      port: 21892
+      ssl: false
+  sink:
+    - opensearch:
+        hosts: ["https://opensearch-node:9200"]
+        username: "admin"
+        password: "Str0ngP@ss!"
+        insecure: true
+        index_type: custom
+        index: "otel-logs-%{yyyy.MM.dd}"
+        bulk_size: 4
+
+trace-pipeline:
+  source:
+    otel_trace_source:
+      port: 21891
+      ssl: false
+  processor:
+    - otel_traces:
+  sink:
+    - opensearch:
+        hosts: ["https://opensearch-node:9200"]
+        username: "admin"
+        password: "Str0ngP@ss!"
+        insecure: true
+        index_type: trace-analytics-raw
+
+metrics-pipeline:
+  source:
+    otel_metrics_source:
+      port: 21893
+      ssl: false
+  processor:
+    - otel_metrics:
+  sink:
+    - opensearch:
+        hosts: ["https://opensearch-node:9200"]
+        username: "admin"
+        password: "Str0ngP@ss!"
+        insecure: true
+        index_type: custom
+        index: "otel-metrics-%{yyyy.MM.dd}"
+        bulk_size: 4

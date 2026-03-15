@@ -1,0 +1,212 @@
+# =============================================================================
+# OTel Demo - OpenSearch Observability Platform
+#
+# Architecture:
+#   Java Services → OTel Collector → Data Prepper → OpenSearch → Dashboards
+#
+# Credentials: admin / Admin@123456
+# =============================================================================
+
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+  OTEL_LOGS_EXPORTER: "otlp"
+  OTEL_METRICS_EXPORTER: "otlp"
+  OTEL_TRACES_EXPORTER: "otlp"
+  OTEL_METRIC_EXPORT_INTERVAL: "10000"
+  # Propagators for distributed tracing context
+  OTEL_PROPAGATORS: "tracecontext,baggage"
+  # Java agent options
+  OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_LOG_ATTRIBUTES: "true"
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Infrastructure: OpenSearch
+  # ---------------------------------------------------------------------------
+  opensearch-node:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: opensearch-node
+    environment:
+      - cluster.name=otel-demo-cluster
+      - node.name=opensearch-node
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=Str0ngP@ss!
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    networks:
+      - otel-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk -u admin:'Str0ngP@ss!' https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.13.0
+    container_name: opensearch-dashboards
+    environment:
+      OPENSEARCH_HOSTS: '["https://opensearch-node:9200"]'
+      OPENSEARCH_USERNAME: admin
+      OPENSEARCH_PASSWORD: Str0ngP@ss!
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "false"
+    ports:
+      - "5601:5601"
+    networks:
+      - otel-network
+    depends_on:
+      opensearch-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' -u 'admin:Str0ngP@ss!' http://localhost:5601/api/status | grep -q '200'"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # Infrastructure: Data Prepper
+  # ---------------------------------------------------------------------------
+  data-prepper:
+    image: opensearchproject/data-prepper:2.8.0
+    platform: linux/amd64
+    container_name: data-prepper
+    volumes:
+      - ./data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
+      - ./data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
+    ports:
+      - "21890:21890"   # Health check port
+      - "21891:21891"   # OTel traces
+      - "21892:21892"   # OTel logs
+      - "21893:21893"   # OTel metrics
+    networks:
+      - otel-network
+    depends_on:
+      opensearch-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4900/list | grep -q pipelines"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Infrastructure: OTel Collector
+  # ---------------------------------------------------------------------------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.100.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8888:8888"   # Collector metrics (Prometheus)
+      - "13133:13133" # Health check
+    networks:
+      - otel-network
+    depends_on:
+      data-prepper:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Java Microservices
+  # ---------------------------------------------------------------------------
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+    container_name: order-service
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: "order-service"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=1.0.0,service.namespace=otel-demo,team=orders"
+      SPRING_APPLICATION_NAME: order-service
+    ports:
+      - "8080:8080"
+    networks:
+      - otel-network
+    depends_on:
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+  inventory-service:
+    build:
+      context: ./inventory-service
+      dockerfile: Dockerfile
+    container_name: inventory-service
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: "inventory-service"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=1.0.0,service.namespace=otel-demo,team=warehouse"
+      SPRING_APPLICATION_NAME: inventory-service
+    ports:
+      - "8081:8081"
+    networks:
+      - otel-network
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  payment-service:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+    container_name: payment-service
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: "payment-service"
+      OTEL_RESOURCE_ATTRIBUTES: "service.version=1.0.0,service.namespace=otel-demo,team=finance"
+      SPRING_APPLICATION_NAME: payment-service
+    ports:
+      - "8082:8082"
+    networks:
+      - otel-network
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  # ---------------------------------------------------------------------------
+  # Bootstrap: Create index templates + import dashboards
+  # ---------------------------------------------------------------------------
+  opensearch-bootstrap:
+    image: curlimages/curl:latest
+    container_name: opensearch-bootstrap
+    volumes:
+      - ./opensearch/bootstrap.sh:/usr/share/scripts/bootstrap.sh:ro
+      - ./opensearch/dashboards.ndjson:/usr/share/scripts/dashboards.ndjson:ro
+    entrypoint: ["/bin/sh", "/usr/share/scripts/bootstrap.sh"]
+    networks:
+      - otel-network
+    depends_on:
+      opensearch-dashboards:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  opensearch-data:
+
+networks:
+  otel-network:
+    driver: bridge
